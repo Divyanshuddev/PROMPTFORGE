@@ -18,8 +18,16 @@ import type {
 } from "./types";
 import type { TransformationFormValues } from "./validation";
 
-const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "") || "http://localhost:8000";
+function normalizeApiBaseUrl(rawUrl: string | undefined): string {
+  const trimmed = (rawUrl || "").trim().replace(/\/+$/, "");
+  if (!trimmed) return "http://localhost:8000";
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  const scheme =
+    trimmed.startsWith("localhost") || trimmed.startsWith("127.0.0.1") ? "http://" : "https://";
+  return `${scheme}${trimmed}`;
+}
+
+const API_BASE_URL = normalizeApiBaseUrl(process.env.NEXT_PUBLIC_API_URL);
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
@@ -52,10 +60,10 @@ export function extractApiError(err: unknown): PromptForgeApiError {
     const status = axiosErr.response?.status;
     const data = axiosErr.response?.data;
 
-    if (data && "code" in data && "message" in data) {
+    if (typeof data === "object" && data !== null && "code" in data && "message" in data) {
       return new PromptForgeApiError(data.message, data.code, status, data.details);
     }
-    if (data && "detail" in data && data.detail) {
+    if (typeof data === "object" && data !== null && "detail" in data && data.detail) {
       if (typeof data.detail === "string") {
         return new PromptForgeApiError(data.detail, "HTTP_ERROR", status);
       }
@@ -64,6 +72,13 @@ export function extractApiError(err: unknown): PromptForgeApiError {
         data.detail.code || "HTTP_ERROR",
         status,
         data.detail.details
+      );
+    }
+    if (typeof data === "string" && status === 404) {
+      return new PromptForgeApiError(
+        `API endpoint returned 404 at ${API_BASE_URL}. Verify NEXT_PUBLIC_API_URL includes https:// and points to your Railway backend.`,
+        "NOT_FOUND",
+        404
       );
     }
     if (axiosErr.code === "ERR_NETWORK" || !axiosErr.response) {
