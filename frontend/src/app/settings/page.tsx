@@ -87,17 +87,7 @@ export default function SettingsPage() {
             <div className="flex items-center justify-between rounded-xl border border-[#252D3B] bg-[#0D1119] px-4 py-3">
               <span className="text-slate-300 flex items-center gap-2">
                 <KeyRound className="h-4 w-4 text-purple-400" />
-                Vision AI Provider (
-                {health?.provider_mode === "nvidia"
-                  ? "NVIDIA NIM"
-                  : health?.provider_mode === "gemini"
-                  ? "Google AI Studio (Gemini)"
-                  : health?.provider_mode === "openrouter"
-                  ? "OpenRouter"
-                  : health?.provider_mode === "openai"
-                  ? "OpenAI"
-                  : "Unconfigured"}
-                )
+                Vision AI Provider ({health?.provider_mode === "nvidia" ? "NVIDIA NIM" : "Unconfigured"})
               </span>
               {health ? (
                 <Badge variant={health.ai_configured ? "success" : "warning"}>

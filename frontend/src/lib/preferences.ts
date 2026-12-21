@@ -15,7 +15,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   defaultPlatform: "openai",
   defaultTransformationMode: "preserve_subject_transfer_style",
   defaultStyleStrength: "balanced",
-  defaultVisionModel: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+  defaultVisionModel: "nvidia/nemotron-3.5-super-vl-120b-a12b",
 };
 
 export function loadPreferences(): UserPreferences {

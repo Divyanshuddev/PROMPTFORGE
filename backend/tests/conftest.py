@@ -76,7 +76,7 @@ class MockVisionProvider(VisionProvider):
                 "casting soft elongated shadows across the stone grain, 85mm f/2.8 shallow depth of field."
             ),
             provider=self.provider_name,
-            model=model_override or "google/gemma-4-31b-it:free",
+            model=model_override or "nvidia/nemotron-3.5-super-vl-120b-a12b",
         )
 
     async def transform_subject(
@@ -123,7 +123,7 @@ class MockVisionProvider(VisionProvider):
                 "Provide Image B (Subject Image) as an image/character reference in your generator."
             ),
             provider=self.provider_name,
-            model=model_override or "google/gemma-4-31b-it:free",
+            model=model_override or "nvidia/nemotron-3.5-super-vl-120b-a12b",
         )
 
     async def refine_prompt(
@@ -138,7 +138,7 @@ class MockVisionProvider(VisionProvider):
         return RefinedPromptResult(
             prompt=f"[{action.value}] {prompt.strip()}",
             provider=self.provider_name,
-            model=model_override or "google/gemma-4-31b-it:free",
+            model=model_override or "nvidia/nemotron-3.5-super-vl-120b-a12b",
         )
 
     async def optimize_for_platform(
@@ -156,7 +156,7 @@ class MockVisionProvider(VisionProvider):
             optimized_prompt=f"{prompt.strip()}{suffix}",
             negative_prompt=neg,
             provider=self.provider_name,
-            model=model_override or "google/gemma-4-31b-it:free",
+            model=model_override or "nvidia/nemotron-3.5-super-vl-120b-a12b",
         )
 
 
@@ -187,7 +187,7 @@ def client(db_session: Session) -> Generator[TestClient, None, None]:
     rate_limiter.reset()
     test_settings = Settings(
         _env_file=None,
-        openrouter_api_key="",
+        nvidia_api_key="",
         openai_api_key="sk-test-placeholder",
         database_url="sqlite:///:memory:",
         max_upload_size_mb=1,
@@ -208,7 +208,7 @@ def unconfigured_client(db_session: Session) -> Generator[TestClient, None, None
     rate_limiter.reset()
     test_settings = Settings(
         _env_file=None,
-        openrouter_api_key="",
+        nvidia_api_key="",
         openai_api_key="",
         database_url="sqlite:///:memory:",
         max_upload_size_mb=1,

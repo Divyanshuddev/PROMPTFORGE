@@ -102,7 +102,7 @@ def _parse_json_object(raw_text: str | None) -> dict[str, Any]:
 
 
 class OpenAIVisionProvider(VisionProvider):
-    """Vision provider supporting OpenRouter free/paid models and direct OpenAI models."""
+    """Vision provider configured exclusively for NVIDIA NIM (nemotron-3.5-super-vl-120b-a12b)."""
 
     def __init__(self, settings: Settings, client: AsyncOpenAI | None = None) -> None:
         self._settings = settings
@@ -110,19 +110,11 @@ class OpenAIVisionProvider(VisionProvider):
 
     @property
     def provider_name(self) -> str:
-        if self._settings.using_nvidia:
-            return "nvidia"
-        if self._settings.using_gemini:
-            return "gemini"
-        return "openrouter" if self._settings.using_openrouter else "openai"
+        return "nvidia"
 
     @property
     def _supports_model_fallback(self) -> bool:
-        return (
-            self._settings.using_nvidia
-            or self._settings.using_openrouter
-            or self._settings.using_gemini
-        ) and self._settings.enable_model_fallback and bool(self._settings.fallback_model_list)
+        return False
 
     def is_configured(self) -> bool:
         return self._client is not None or self._settings.is_openai_configured
@@ -131,48 +123,21 @@ class OpenAIVisionProvider(VisionProvider):
         if self._client is not None:
             return self._client
         if not self._settings.is_openai_configured:
-            if self._settings.using_nvidia:
-                env_hint = "NVIDIA_API_KEY"
-            elif self._settings.using_gemini:
-                env_hint = "GEMINI_API_KEY"
-            elif self._settings.using_openrouter:
-                env_hint = "OPENROUTER_API_KEY"
-            else:
-                env_hint = "NVIDIA_API_KEY / GEMINI_API_KEY / OPENROUTER_API_KEY / OPENAI_API_KEY"
             raise ProviderNotConfiguredError(
-                provider="NVIDIA NIM / Google AI Studio / OpenRouter / OpenAI",
-                env_var=env_hint,
+                provider="NVIDIA NIM",
+                env_var="NVIDIA_API_KEY",
             )
-
-        extra_headers: dict[str, str] = {}
-        if self._settings.using_openrouter:
-            extra_headers = {
-                "HTTP-Referer": self._settings.allowed_origins[0],
-                "X-Title": "PromptForge",
-            }
 
         return AsyncOpenAI(
             api_key=self._settings.active_api_key,
             base_url=self._settings.resolved_base_url,
-            default_headers=extra_headers or None,
             timeout=self._settings.openai_timeout_seconds,
-            max_retries=0 if self._supports_model_fallback else 1,
+            max_retries=1,
         )
 
     def _candidate_models(self, primary_model: str) -> list[str]:
-        """Build ordered list of candidate models starting with primary/override."""
-        candidates = [primary_model]
-        if self._supports_model_fallback:
-            extras = [
-                self._settings.resolved_vision_model,
-                *self._settings.fallback_model_list,
-            ]
-            if self._settings.using_openrouter:
-                extras.append("openrouter/free")
-            for m in extras:
-                if m not in candidates:
-                    candidates.append(m)
-        return candidates
+        """Use only the single configured NVIDIA NIM model."""
+        return [primary_model]
 
     async def _request_model(
         self,
@@ -182,19 +147,14 @@ class OpenAIVisionProvider(VisionProvider):
         messages: list[dict[str, Any]],
         max_tokens: int,
     ) -> dict[str, Any]:
-        """Call chat.completions with reasoning token budget and safe parameter fallback."""
+        """Call chat.completions with safe parameter fallback."""
         base_kwargs: dict[str, Any] = {
             "model": model,
             "messages": messages,
             "temperature": 0.3,
             "max_tokens": max_tokens,
         }
-        if self._settings.using_nvidia:
-            extra_kwargs: dict[str, Any] = {"extra_body": {"reasoning_budget": 1024}}
-        elif self._settings.using_openrouter:
-            extra_kwargs = {"extra_body": {"reasoning": {"effort": "low"}}}
-        else:
-            extra_kwargs = {}
+        extra_kwargs: dict[str, Any] = {"extra_body": {"reasoning_budget": 1024}}
 
         try:
             response = await client.chat.completions.create(
@@ -242,7 +202,7 @@ class OpenAIVisionProvider(VisionProvider):
             except AuthenticationError as exc:
                 logger.warning("AI provider authentication failed.")
                 raise ProviderExecutionError(
-                    "AI provider authentication failed. Verify NVIDIA_API_KEY / GEMINI_API_KEY / OPENROUTER_API_KEY / OPENAI_API_KEY in Railway Variables (or backend/.env).",
+                    "NVIDIA NIM authentication failed. Verify NVIDIA_API_KEY in Railway Variables (or backend/.env).",
                     code="PROVIDER_AUTH_ERROR",
                     status_code=401,
                 ) from exc
@@ -304,14 +264,8 @@ class OpenAIVisionProvider(VisionProvider):
                     )
                     detail_suffix = f": {upstream_msg}" if upstream_msg else ""
                     status_hint = f" [HTTP {upstream_status}]" if upstream_status else ""
-                    privacy_hint = ""
-                    if upstream_status == 404 and "data policy" in upstream_msg.lower():
-                        privacy_hint = (
-                            " Enable free model endpoints in OpenRouter at "
-                            "https://openrouter.ai/settings/privacy."
-                        )
                     last_error = ProviderExecutionError(
-                        f"AI provider returned an error for '{candidate_model}'{status_hint}{detail_suffix}{privacy_hint}",
+                        f"AI provider returned an error for '{candidate_model}'{status_hint}{detail_suffix}",
                         code="PROVIDER_API_ERROR",
                         status_code=502,
                         details={
@@ -329,15 +283,8 @@ class OpenAIVisionProvider(VisionProvider):
         raise last_error
 
     def _image_content_part(self, image_data_url: str) -> dict[str, Any]:
-        """Build an OpenAI-compatible image content block (omit detail for NVIDIA/OpenRouter/Gemini)."""
-        image_url: dict[str, Any] = {"url": image_data_url}
-        if not (
-            self._settings.using_nvidia
-            or self._settings.using_openrouter
-            or self._settings.using_gemini
-        ):
-            image_url["detail"] = "high"
-        return {"type": "image_url", "image_url": image_url}
+        """Build an NVIDIA NIM compatible image content block."""
+        return {"type": "image_url", "image_url": {"url": image_data_url}}
 
     async def analyze_image(
         self,

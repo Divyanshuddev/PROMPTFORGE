@@ -170,7 +170,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <p className="mt-1 text-[11px] text-slate-400 leading-snug">
             {aiConfigured === false
               ? "Add NVIDIA_API_KEY in Railway / .env"
-              : "NVIDIA NIM • Gemini • MIT"}
+              : "NVIDIA NIM • MIT Open Source"}
           </p>
         </div>
 
