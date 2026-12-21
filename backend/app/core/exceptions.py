@@ -26,13 +26,13 @@ class ProviderNotConfiguredError(PromptForgeError):
 
     def __init__(
         self,
-        provider: str = "OpenRouter / OpenAI",
-        env_var: str = "OPENROUTER_API_KEY",
+        provider: str = "Google AI Studio / OpenRouter / OpenAI",
+        env_var: str = "GEMINI_API_KEY",
     ) -> None:
         super().__init__(
             message=(
-                f"{provider} API key is not configured. Set {env_var} (or OPENAI_API_KEY) "
-                "in backend/.env and restart the backend server to enable AI analysis."
+                f"{provider} API key is not configured. Set {env_var} (or OPENROUTER_API_KEY / OPENAI_API_KEY) "
+                "in Railway Variables (or backend/.env) and restart the backend server to enable AI analysis."
             ),
             code="API_KEY_MISSING",
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

@@ -6,6 +6,10 @@ from functools import lru_cache
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+GEMINI_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+DEFAULT_GEMINI_PRIMARY_MODEL = "gemini-2.5-flash"
+DEFAULT_GEMINI_FALLBACK_MODELS = ("gemini-3.8-flash",)
+
 OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_OPENROUTER_PRIMARY_MODEL = "nvidia/nemotron-3.5-super-vl:free"
 DEFAULT_OPENROUTER_FALLBACK_MODELS = (
@@ -25,6 +29,23 @@ class VisionModelSpec:
     tier: str
     description: str
 
+
+GEMINI_VISION_MODELS: tuple[VisionModelSpec, ...] = (
+    VisionModelSpec(
+        id="gemini-2.5-flash",
+        name="Google Gemini 2.5 Flash",
+        provider="Google AI Studio (Free Tier)",
+        tier="Recommended",
+        description="Fast multimodal vision model with generous free-tier quota and reliable JSON output.",
+    ),
+    VisionModelSpec(
+        id="gemini-3.8-flash",
+        name="Google Gemini 3.8 Flash",
+        provider="Google AI Studio (Free Tier)",
+        tier="Latest Flash",
+        description="Latest Flash-series multimodal model with strong visual nuance and automatic fallback.",
+    ),
+)
 
 OPENROUTER_VISION_MODELS: tuple[VisionModelSpec, ...] = (
     VisionModelSpec(
@@ -73,7 +94,11 @@ class Settings(BaseSettings):
     app_env: str = Field(default="development")
     log_level: str = Field(default="INFO")
 
-    # AI Provider Settings (supports OpenRouter and OpenAI)
+    # AI Provider Settings (supports Google AI Studio Gemini, OpenRouter, and OpenAI)
+    gemini_api_key: str = Field(default="")
+    gemini_fallback_models: str = Field(
+        default=",".join(DEFAULT_GEMINI_FALLBACK_MODELS)
+    )
     openrouter_api_key: str = Field(default="")
     openai_api_key: str = Field(default="")
     openai_base_url: str = Field(default="")
@@ -128,12 +153,26 @@ class Settings(BaseSettings):
 
     @property
     def active_api_key(self) -> str:
+        if self.gemini_api_key.strip():
+            return self.gemini_api_key.strip()
         if self.openrouter_api_key.strip():
             return self.openrouter_api_key.strip()
         return self.openai_api_key.strip()
 
     @property
+    def using_gemini(self) -> bool:
+        key = self.active_api_key
+        base = self.openai_base_url.strip().lower()
+        return (
+            bool(self.gemini_api_key.strip())
+            or key.startswith("AIza")
+            or "generativelanguage.googleapis.com" in base
+        )
+
+    @property
     def using_openrouter(self) -> bool:
+        if self.using_gemini:
+            return False
         key = self.active_api_key
         base = self.openai_base_url.strip().lower()
         return (
@@ -143,18 +182,45 @@ class Settings(BaseSettings):
         )
 
     @property
+    def provider_mode(self) -> str:
+        if self.using_gemini:
+            return "gemini"
+        if self.using_openrouter:
+            return "openrouter"
+        if self.is_openai_configured:
+            return "openai"
+        return "unconfigured"
+
+    @property
+    def available_vision_models(self) -> tuple[VisionModelSpec, ...]:
+        if self.using_gemini:
+            return GEMINI_VISION_MODELS
+        return OPENROUTER_VISION_MODELS
+
+    @property
     def resolved_base_url(self) -> str | None:
         custom = self.openai_base_url.strip()
+        if self.using_gemini and (not custom or "openrouter.ai" in custom.lower()):
+            return GEMINI_DEFAULT_BASE_URL
         if custom:
             return custom
         if self.using_openrouter:
             return OPENROUTER_DEFAULT_BASE_URL
         return None
 
+    @staticmethod
+    def _is_openrouter_model_id(model: str) -> bool:
+        lower = model.lower()
+        return ":free" in lower or lower.startswith("openrouter/") or "/" in lower
+
     @property
     def resolved_vision_model(self) -> str:
         model = self.openai_vision_model.strip()
-        # If user kept legacy gpt-4o default while switching to OpenRouter, route to Gemma 4 31B free
+        if self.using_gemini and (
+            not model or model == "gpt-4o" or self._is_openrouter_model_id(model)
+        ):
+            return DEFAULT_GEMINI_PRIMARY_MODEL
+        # If user kept legacy gpt-4o default while switching to OpenRouter, route to primary free model
         if self.using_openrouter and (not model or model == "gpt-4o"):
             return DEFAULT_OPENROUTER_PRIMARY_MODEL
         return model or DEFAULT_OPENROUTER_PRIMARY_MODEL
@@ -162,12 +228,31 @@ class Settings(BaseSettings):
     @property
     def resolved_text_model(self) -> str:
         model = self.openai_text_model.strip()
+        if self.using_gemini and (
+            not model or model == "gpt-4o" or self._is_openrouter_model_id(model)
+        ):
+            return self.resolved_vision_model
         if self.using_openrouter and (not model or model == "gpt-4o"):
             return self.resolved_vision_model
         return model or self.resolved_vision_model
 
+    def resolve_model_override(self, model_override: str | None, *, text: bool = False) -> str:
+        """Ignore stale provider-mismatched model overrides (e.g., cached OpenRouter IDs on Gemini)."""
+        candidate = (model_override or "").strip()
+        if candidate:
+            if self.using_gemini and self._is_openrouter_model_id(candidate):
+                return self.resolved_text_model if text else self.resolved_vision_model
+            if self.using_openrouter and candidate.startswith("gemini-"):
+                return self.resolved_text_model if text else self.resolved_vision_model
+            return candidate
+        return self.resolved_text_model if text else self.resolved_vision_model
+
     @property
     def fallback_model_list(self) -> list[str]:
+        if self.using_gemini:
+            raw = [m.strip() for m in self.gemini_fallback_models.split(",") if m.strip()]
+            primary = self.resolved_vision_model
+            return [m for m in raw if m != primary]
         raw = [m.strip() for m in self.openrouter_fallback_models.split(",") if m.strip()]
         primary = self.resolved_vision_model
         out = [m for m in raw if m != primary]
@@ -182,7 +267,11 @@ class Settings(BaseSettings):
     @property
     def has_direct_openai_key(self) -> bool:
         key = self.openai_api_key.strip()
-        return bool(key) and not key.startswith("sk-or-")
+        if not key or key.startswith(("sk-or-", "AIza")):
+            return False
+        if self.using_gemini or self.using_openrouter:
+            return False
+        return True
 
 
 @lru_cache

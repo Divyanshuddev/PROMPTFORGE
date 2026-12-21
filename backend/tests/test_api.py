@@ -304,3 +304,44 @@ def test_cors_allows_vercel_frontend_and_normalizes_origins(client: TestClient) 
     assert "access-control-allow-origin" not in blocked_resp.headers
 
 
+def test_gemini_auto_detection_and_override_routing() -> None:
+    from app.core.config import Settings
+
+    # Dedicated GEMINI_API_KEY takes priority over OpenRouter and ignores OpenRouter model IDs
+    s = Settings(
+        _env_file=None,
+        gemini_api_key="AIzaSyTestKey123456",
+        openrouter_api_key="sk-or-v1-stale",
+        openai_base_url="https://openrouter.ai/api/v1",
+        openai_vision_model="nvidia/nemotron-3.5-super-vl:free",
+        openai_text_model="nvidia/nemotron-3.5-super-vl:free",
+    )
+    assert s.using_gemini is True
+    assert s.using_openrouter is False
+    assert s.provider_mode == "gemini"
+    assert s.resolved_base_url == "https://generativelanguage.googleapis.com/v1beta/openai/"
+    assert s.resolved_vision_model == "gemini-2.5-flash"
+    assert s.resolved_text_model == "gemini-2.5-flash"
+    assert s.fallback_model_list == ["gemini-3.8-flash"]
+    assert s.has_direct_openai_key is False
+    assert [m.id for m in s.available_vision_models] == [
+        "gemini-2.5-flash",
+        "gemini-3.8-flash",
+    ]
+    assert s.resolve_model_override("nvidia/nemotron-3.5-super-vl:free") == "gemini-2.5-flash"
+    assert s.resolve_model_override("gemini-3.8-flash") == "gemini-3.8-flash"
+
+    # AIza key placed in OPENAI_API_KEY also auto-detects Google AI Studio
+    s2 = Settings(
+        _env_file=None,
+        gemini_api_key="",
+        openrouter_api_key="",
+        openai_api_key="AIzaSyInOpenAIVar",
+        openai_vision_model="gpt-4o",
+    )
+    assert s2.using_gemini is True
+    assert s2.provider_mode == "gemini"
+    assert s2.resolved_vision_model == "gemini-2.5-flash"
+    assert s2.has_direct_openai_key is False
+
+

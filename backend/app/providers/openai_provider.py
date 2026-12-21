@@ -108,7 +108,15 @@ class OpenAIVisionProvider(VisionProvider):
 
     @property
     def provider_name(self) -> str:
+        if self._settings.using_gemini:
+            return "gemini"
         return "openrouter" if self._settings.using_openrouter else "openai"
+
+    @property
+    def _supports_model_fallback(self) -> bool:
+        return (
+            self._settings.using_openrouter or self._settings.using_gemini
+        ) and self._settings.enable_model_fallback
 
     def is_configured(self) -> bool:
         return self._client is not None or self._settings.is_openai_configured
@@ -117,12 +125,13 @@ class OpenAIVisionProvider(VisionProvider):
         if self._client is not None:
             return self._client
         if not self._settings.is_openai_configured:
-            env_hint = (
-                "OPENROUTER_API_KEY"
-                if self._settings.using_openrouter
-                else "OPENROUTER_API_KEY / OPENAI_API_KEY"
-            )
-            raise ProviderNotConfiguredError(provider="OpenRouter / OpenAI", env_var=env_hint)
+            if self._settings.using_gemini:
+                env_hint = "GEMINI_API_KEY"
+            elif self._settings.using_openrouter:
+                env_hint = "OPENROUTER_API_KEY"
+            else:
+                env_hint = "GEMINI_API_KEY / OPENROUTER_API_KEY / OPENAI_API_KEY"
+            raise ProviderNotConfiguredError(provider="Google AI Studio / OpenRouter / OpenAI", env_var=env_hint)
 
         extra_headers: dict[str, str] = {}
         if self._settings.using_openrouter:
@@ -136,18 +145,20 @@ class OpenAIVisionProvider(VisionProvider):
             base_url=self._settings.resolved_base_url,
             default_headers=extra_headers or None,
             timeout=self._settings.openai_timeout_seconds,
-            max_retries=0 if (self._settings.using_openrouter and self._settings.enable_model_fallback) else 1,
+            max_retries=0 if self._supports_model_fallback else 1,
         )
 
     def _candidate_models(self, primary_model: str) -> list[str]:
         """Build ordered list of candidate models starting with primary/override."""
         candidates = [primary_model]
-        if self._settings.using_openrouter and self._settings.enable_model_fallback:
-            for m in [
+        if self._supports_model_fallback:
+            extras = [
                 self._settings.resolved_vision_model,
                 *self._settings.fallback_model_list,
-                "openrouter/free",
-            ]:
+            ]
+            if self._settings.using_openrouter:
+                extras.append("openrouter/free")
+            for m in extras:
                 if m not in candidates:
                     candidates.append(m)
         return candidates
@@ -219,7 +230,7 @@ class OpenAIVisionProvider(VisionProvider):
             except AuthenticationError as exc:
                 logger.warning("AI provider authentication failed.")
                 raise ProviderExecutionError(
-                    "AI provider authentication failed. Verify OPENROUTER_API_KEY / OPENAI_API_KEY in Railway Variables (or backend/.env).",
+                    "AI provider authentication failed. Verify GEMINI_API_KEY / OPENROUTER_API_KEY / OPENAI_API_KEY in Railway Variables (or backend/.env).",
                     code="PROVIDER_AUTH_ERROR",
                     status_code=401,
                 ) from exc
@@ -306,9 +317,9 @@ class OpenAIVisionProvider(VisionProvider):
         raise last_error
 
     def _image_content_part(self, image_data_url: str) -> dict[str, Any]:
-        """Build an OpenAI-compatible image content block (omit detail on OpenRouter for compatibility)."""
+        """Build an OpenAI-compatible image content block (omit detail for OpenRouter/Gemini)."""
         image_url: dict[str, Any] = {"url": image_data_url}
-        if not self._settings.using_openrouter:
+        if not (self._settings.using_openrouter or self._settings.using_gemini):
             image_url["detail"] = "high"
         return {"type": "image_url", "image_url": image_url}
 
@@ -318,7 +329,7 @@ class OpenAIVisionProvider(VisionProvider):
         *,
         model_override: str | None = None,
     ) -> VisionAnalysisResult:
-        requested_model = model_override or self._settings.resolved_vision_model
+        requested_model = self._settings.resolve_model_override(model_override)
         payload, actual_model = await self._create_json_completion(
             model=requested_model,
             messages=[
@@ -362,7 +373,7 @@ class OpenAIVisionProvider(VisionProvider):
         customizations: TransformationCustomizations,
         model_override: str | None = None,
     ) -> SubjectTransformationResult:
-        requested_model = model_override or self._settings.resolved_vision_model
+        requested_model = self._settings.resolve_model_override(model_override)
         custom_dict = customizations.model_dump(exclude_none=True)
         user_spec = "\n".join(
             [
@@ -425,7 +436,7 @@ class OpenAIVisionProvider(VisionProvider):
         instructions: str | None = None,
         model_override: str | None = None,
     ) -> RefinedPromptResult:
-        requested_model = model_override or self._settings.resolved_text_model
+        requested_model = self._settings.resolve_model_override(model_override, text=True)
         system_msg = (
             "You are PromptForge Prompt Editor. Refine image-generation prompts accurately without "
             "inventing unsupported objects or buzzword spam. Return ONLY JSON: {\"prompt\": \"...\"}."
@@ -461,7 +472,7 @@ class OpenAIVisionProvider(VisionProvider):
         additional_guidance: str | None = None,
         model_override: str | None = None,
     ) -> OptimizedPlatformPromptResult:
-        requested_model = model_override or self._settings.resolved_text_model
+        requested_model = self._settings.resolve_model_override(model_override, text=True)
         user_lines = [
             f"TARGET PLATFORM: {target_platform.value}",
             f"ASPECT RATIO: {aspect_ratio or 'Not specified'}",

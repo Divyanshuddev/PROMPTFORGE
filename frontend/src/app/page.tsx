@@ -91,12 +91,16 @@ export default function DashboardPage() {
     totalAnalyses > 0 ? Math.round((reverseCount / totalAnalyses) * 100) : 50;
 
   const shortModelLabel = stats?.active_vision_model
-    ? stats.active_vision_model.includes("gemma-4-31b")
+    ? stats.active_vision_model.includes("gemini")
+      ? stats.active_vision_model
+          .replace("gemini-", "Gemini ")
+          .replace("-flash", " Flash")
+      : stats.active_vision_model.includes("gemma-4-31b")
       ? "Gemma 4 31B"
       : stats.active_vision_model.includes("nemotron")
       ? "Nemotron VL"
       : stats.active_vision_model.split("/").pop()?.replace(":free", "") || "Vision AI"
-    : "Gemma 4 31B";
+    : "Gemini 2.5 Flash";
 
   return (
     <div className="space-y-6">
@@ -108,7 +112,7 @@ export default function DashboardPage() {
             name: "PromptForgeApiError",
             code: "API_KEY_MISSING",
             message:
-              "OPENROUTER_API_KEY (or OPENAI_API_KEY) is not configured in backend/.env. Add a key to run live vision analysis.",
+              "GEMINI_API_KEY (or OPENROUTER_API_KEY / OPENAI_API_KEY) is not configured. Add a key in Railway Variables or backend/.env to run live vision analysis.",
           }}
         />
       )}

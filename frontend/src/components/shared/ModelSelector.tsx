@@ -7,6 +7,20 @@ import type { VisionModelSpec } from "@/lib/types";
 
 export const DEFAULT_VISION_MODELS: VisionModelSpec[] = [
   {
+    id: "gemini-2.5-flash",
+    name: "Google Gemini 2.5 Flash",
+    provider: "Google AI Studio (Free Tier)",
+    tier: "Recommended",
+    description: "Fast multimodal vision model with dedicated free-tier quota and reliable JSON output.",
+  },
+  {
+    id: "gemini-3.8-flash",
+    name: "Google Gemini 3.8 Flash",
+    provider: "Google AI Studio (Free Tier)",
+    tier: "Latest Flash",
+    description: "Latest Flash-series multimodal model with strong visual nuance and automatic fallback.",
+  },
+  {
     id: "nvidia/nemotron-3.5-super-vl:free",
     name: "NVIDIA Nemotron 3.5 Super VL",
     provider: "OpenRouter (Free)",

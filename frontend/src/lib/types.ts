@@ -178,7 +178,7 @@ export interface HealthStatus {
   version: string;
   ai_configured: boolean;
   active_provider: string;
-  provider_mode: "openrouter" | "openai" | "unconfigured" | string;
+  provider_mode: "gemini" | "openrouter" | "openai" | "unconfigured" | string;
   vision_model: string;
   text_model: string;
   image_model: string;
