@@ -178,7 +178,7 @@ export interface HealthStatus {
   version: string;
   ai_configured: boolean;
   active_provider: string;
-  provider_mode: "nvidia" | "unconfigured" | string;
+  provider_mode: "gemini" | "unconfigured" | string;
   vision_model: string;
   text_model: string;
   image_model: string;

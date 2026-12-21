@@ -91,10 +91,12 @@ export default function DashboardPage() {
     totalAnalyses > 0 ? Math.round((reverseCount / totalAnalyses) * 100) : 50;
 
   const shortModelLabel = stats?.active_vision_model
-    ? stats.active_vision_model.includes("nemotron-3.5-super-vl")
-      ? "Nemotron 3.5 VL"
-      : stats.active_vision_model.split("/").pop() || "Nemotron 3.5 VL"
-    : "Nemotron 3.5 VL";
+    ? stats.active_vision_model.includes("gemini-3-flash")
+      ? "Gemini 3 Flash"
+      : stats.active_vision_model
+          .replace("gemini-", "Gemini ")
+          .replace("-flash", " Flash")
+    : "Gemini 3 Flash";
 
   return (
     <div className="space-y-6">
@@ -106,7 +108,7 @@ export default function DashboardPage() {
             name: "PromptForgeApiError",
             code: "API_KEY_MISSING",
             message:
-              "NVIDIA_API_KEY is not configured. Add it in Railway Variables or backend/.env to run live vision analysis.",
+              "GEMINI_API_KEY is not configured. Add it in Railway Variables or backend/.env to run live vision analysis.",
           }}
         />
       )}

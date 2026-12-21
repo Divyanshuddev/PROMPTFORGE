@@ -40,7 +40,7 @@ export function ApiConfigAlert({
           {isKeyMissing && (
             <div className="pt-1 flex flex-wrap items-center gap-3">
               <code className="rounded-lg bg-[#090B10] border border-[#252D3B] px-2.5 py-1 text-xs text-cyan-300">
-                NVIDIA_API_KEY=nvapi-... (Railway Variables or backend/.env)
+                GEMINI_API_KEY=AIza... (Railway Variables or backend/.env)
               </code>
               <Button asChild variant="secondary" size="sm">
                 <Link href="/settings">

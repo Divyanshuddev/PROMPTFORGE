@@ -207,51 +207,56 @@ def test_prompt_library_crud_search_and_delete(client: TestClient) -> None:
     assert after["total"] == 0
 
 
-def test_nvidia_nim_only_single_model(client: TestClient) -> None:
+def test_gemini_provider_and_model_routing(client: TestClient) -> None:
     from app.core.config import Settings
     from app.providers.openai_provider import _parse_json_object
 
-    expected_model = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+    expected_primary = "gemini-3-flash-preview"
 
-    # Health exposes only nvidia/nemotron-3.5-super-vl-120b-a12b
+    # Health exposes the supported Gemini vision models
     health = client.get("/api/health").json()
     model_ids = [m["id"] for m in health["available_models"]]
-    assert model_ids == [expected_model]
-    assert health["vision_model"] == expected_model
-    assert health["text_model"] == expected_model
-    assert health["fallback_models"] == []
-    assert health["provider_mode"] == "nvidia"
+    assert model_ids == [
+        "gemini-3-flash-preview",
+        "gemini-3.8-flash",
+        "gemini-3.6-flash",
+    ]
+    assert health["vision_model"] == expected_primary
+    assert health["text_model"] == expected_primary
+    assert health["fallback_models"] == ["gemini-3.8-flash", "gemini-3.6-flash"]
+    assert health["provider_mode"] == "gemini"
 
     # JSON parser strips <think> tags and code fences
     parsed = _parse_json_object('<think>reasoning</think>\n```json\n{"prompt": "clean"}\n```')
     assert parsed == {"prompt": "clean"}
 
-    # Even if another model or stale base URL is passed, Settings locks to NVIDIA NIM + 120B VL
+    # Stale non-Gemini base URLs and model IDs are safely redirected to Gemini 3 Flash Preview
     s = Settings(
         _env_file=None,
-        nvidia_api_key="nvapi-test-key-123456",
-        openai_base_url="https://openrouter.ai/api/v1",
-        openai_vision_model="other/model",
-        openai_text_model="gemini-3-flash-preview",
+        gemini_api_key="AIzaSyTestKey123456",
+        openai_base_url="https://integrate.api.nvidia.com/v1",
+        openai_vision_model="nvidia/nemotron-3.5-super-vl-120b-a12b",
+        openai_text_model="gemini-2.5-flash",
     )
-    assert s.using_nvidia is True
-    assert s.provider_mode == "nvidia"
-    assert s.resolved_base_url == "https://integrate.api.nvidia.com/v1"
-    assert s.resolved_vision_model == expected_model
-    assert s.resolved_text_model == expected_model
-    assert s.resolve_model_override("some-other-model") == expected_model
-    assert s.fallback_model_list == []
+    assert s.using_gemini is True
+    assert s.provider_mode == "gemini"
+    assert s.resolved_base_url == "https://generativelanguage.googleapis.com/v1beta/openai/"
+    assert s.resolved_vision_model == expected_primary
+    assert s.resolved_text_model == expected_primary
+    assert s.resolve_model_override("nvidia/nemotron-3.5-super-vl-120b-a12b") == expected_primary
+    assert s.resolve_model_override("gemini-2.5-flash") == expected_primary
+    assert s.resolve_model_override("gemini-3.8-flash") == "gemini-3.8-flash"
     assert s.has_direct_openai_key is False
 
-    # Endpoint accepts and returns nvidia/nemotron-3.5-super-vl-120b-a12b
+    # Endpoint accepts and returns gemini-3-flash-preview
     png_bytes = make_test_image_bytes(fmt="PNG")
     res = client.post(
         "/api/analyze",
         files={"image": ("test.png", png_bytes, "image/png")},
-        data={"model": expected_model},
+        data={"model": expected_primary},
     )
     assert res.status_code == 200
-    assert res.json()["model"] == expected_model
+    assert res.json()["model"] == expected_primary
 
 
 def test_postgres_database_url_normalization() -> None:

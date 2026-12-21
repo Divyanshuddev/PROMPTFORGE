@@ -102,7 +102,7 @@ def _parse_json_object(raw_text: str | None) -> dict[str, Any]:
 
 
 class OpenAIVisionProvider(VisionProvider):
-    """Vision provider configured exclusively for NVIDIA NIM (nemotron-3.5-super-vl-120b-a12b)."""
+    """Vision provider configured for Google AI Studio (Gemini) via OpenAI-compatible API."""
 
     def __init__(self, settings: Settings, client: AsyncOpenAI | None = None) -> None:
         self._settings = settings
@@ -110,11 +110,11 @@ class OpenAIVisionProvider(VisionProvider):
 
     @property
     def provider_name(self) -> str:
-        return "nvidia"
+        return "gemini"
 
     @property
     def _supports_model_fallback(self) -> bool:
-        return False
+        return self._settings.enable_model_fallback and bool(self._settings.fallback_model_list)
 
     def is_configured(self) -> bool:
         return self._client is not None or self._settings.is_openai_configured
@@ -124,20 +124,25 @@ class OpenAIVisionProvider(VisionProvider):
             return self._client
         if not self._settings.is_openai_configured:
             raise ProviderNotConfiguredError(
-                provider="NVIDIA NIM",
-                env_var="NVIDIA_API_KEY",
+                provider="Google AI Studio (Gemini)",
+                env_var="GEMINI_API_KEY",
             )
 
         return AsyncOpenAI(
             api_key=self._settings.active_api_key,
             base_url=self._settings.resolved_base_url,
             timeout=self._settings.openai_timeout_seconds,
-            max_retries=1,
+            max_retries=0 if self._supports_model_fallback else 1,
         )
 
     def _candidate_models(self, primary_model: str) -> list[str]:
-        """Use only the single configured NVIDIA NIM model."""
-        return [primary_model]
+        """Build ordered list of Gemini candidate models starting with primary/override."""
+        candidates = [primary_model]
+        if self._supports_model_fallback:
+            for m in [self._settings.resolved_vision_model, *self._settings.fallback_model_list]:
+                if m not in candidates:
+                    candidates.append(m)
+        return candidates
 
     async def _request_model(
         self,
@@ -147,27 +152,22 @@ class OpenAIVisionProvider(VisionProvider):
         messages: list[dict[str, Any]],
         max_tokens: int,
     ) -> dict[str, Any]:
-        """Call chat.completions with safe parameter fallback."""
+        """Call chat.completions with safe response_format fallback."""
         base_kwargs: dict[str, Any] = {
             "model": model,
             "messages": messages,
             "temperature": 0.3,
             "max_tokens": max_tokens,
         }
-        extra_kwargs: dict[str, Any] = {"extra_body": {"reasoning_budget": 1024}}
 
         try:
             response = await client.chat.completions.create(
                 **base_kwargs,
-                **extra_kwargs,
                 response_format={"type": "json_object"},
             )
         except (BadRequestError, UnprocessableEntityError):
-            logger.info("Model %s rejected response_format/extra_body; retrying plain JSON prompt.", model)
-            try:
-                response = await client.chat.completions.create(**base_kwargs, **extra_kwargs)
-            except (BadRequestError, UnprocessableEntityError):
-                response = await client.chat.completions.create(**base_kwargs)
+            logger.info("Model %s rejected response_format; retrying plain JSON prompt.", model)
+            response = await client.chat.completions.create(**base_kwargs)
 
         msg = response.choices[0].message if response.choices else None
         content = msg.content if msg else None
@@ -202,7 +202,7 @@ class OpenAIVisionProvider(VisionProvider):
             except AuthenticationError as exc:
                 logger.warning("AI provider authentication failed.")
                 raise ProviderExecutionError(
-                    "NVIDIA NIM authentication failed. Verify NVIDIA_API_KEY in Railway Variables (or backend/.env).",
+                    "Google AI Studio authentication failed. Verify GEMINI_API_KEY in Railway Variables (or backend/.env).",
                     code="PROVIDER_AUTH_ERROR",
                     status_code=401,
                 ) from exc
@@ -283,7 +283,7 @@ class OpenAIVisionProvider(VisionProvider):
         raise last_error
 
     def _image_content_part(self, image_data_url: str) -> dict[str, Any]:
-        """Build an NVIDIA NIM compatible image content block."""
+        """Build a Gemini OpenAI-compatible image content block."""
         return {"type": "image_url", "image_url": {"url": image_data_url}}
 
     async def analyze_image(

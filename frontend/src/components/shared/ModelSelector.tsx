@@ -7,11 +7,25 @@ import type { VisionModelSpec } from "@/lib/types";
 
 export const DEFAULT_VISION_MODELS: VisionModelSpec[] = [
   {
-    id: "nvidia/nemotron-3.5-super-vl-120b-a12b",
-    name: "NVIDIA Nemotron 3.5 Super VL 120B",
-    provider: "NVIDIA NIM",
-    tier: "Primary",
-    description: "120B-A12B MoE vision-language model via NVIDIA NIM for visual analysis and structured JSON prompts.",
+    id: "gemini-3-flash-preview",
+    name: "Google Gemini 3 Flash Preview",
+    provider: "Google AI Studio",
+    tier: "Recommended",
+    description: "Verified working multimodal vision model with fast response times and structured JSON output.",
+  },
+  {
+    id: "gemini-3.8-flash",
+    name: "Google Gemini 3.8 Flash",
+    provider: "Google AI Studio",
+    tier: "Fallback",
+    description: "Secondary Flash-series multimodal model used automatically if primary hits a temporary error.",
+  },
+  {
+    id: "gemini-3.6-flash",
+    name: "Google Gemini 3.6 Flash",
+    provider: "Google AI Studio",
+    tier: "Fallback",
+    description: "Additional Flash-series multimodal fallback model.",
   },
 ];
 
@@ -32,7 +46,7 @@ export function ModelSelector({
     <div className="space-y-1.5">
       <label className="flex items-center gap-1.5 text-xs font-medium text-slate-300">
         <Cpu className="h-3.5 w-3.5 text-cyan-400" />
-        Vision AI Model (NVIDIA NIM)
+        Vision AI Model (Auto-fallback enabled)
       </label>
       <select
         value={active?.id || value}
@@ -42,7 +56,7 @@ export function ModelSelector({
       >
         {models.map((m) => (
           <option key={m.id} value={m.id}>
-            {m.name} ({m.id})
+            {m.name} — {m.tier} ({m.id})
           </option>
         ))}
       </select>

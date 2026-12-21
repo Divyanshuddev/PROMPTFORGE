@@ -6,8 +6,12 @@ from functools import lru_cache
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-NVIDIA_DEFAULT_BASE_URL = "https://integrate.api.nvidia.com/v1"
-DEFAULT_NVIDIA_PRIMARY_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+GEMINI_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+DEFAULT_GEMINI_PRIMARY_MODEL = "gemini-3-flash-preview"
+DEFAULT_GEMINI_FALLBACK_MODELS = (
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+)
 
 
 @dataclass(frozen=True)
@@ -21,15 +25,31 @@ class VisionModelSpec:
     description: str
 
 
-NVIDIA_VISION_MODELS: tuple[VisionModelSpec, ...] = (
+GEMINI_VISION_MODELS: tuple[VisionModelSpec, ...] = (
     VisionModelSpec(
-        id=DEFAULT_NVIDIA_PRIMARY_MODEL,
-        name="NVIDIA Nemotron 3.5 Super VL 120B",
-        provider="NVIDIA NIM",
-        tier="Primary",
-        description="120B-A12B MoE vision-language model via NVIDIA NIM for visual analysis and structured JSON prompts.",
+        id="gemini-3-flash-preview",
+        name="Google Gemini 3 Flash Preview",
+        provider="Google AI Studio",
+        tier="Recommended",
+        description="Verified working multimodal vision model with fast response times and structured JSON output.",
+    ),
+    VisionModelSpec(
+        id="gemini-3.8-flash",
+        name="Google Gemini 3.8 Flash",
+        provider="Google AI Studio",
+        tier="Fallback",
+        description="Secondary Flash-series multimodal model used automatically if primary hits a temporary error.",
+    ),
+    VisionModelSpec(
+        id="gemini-3.6-flash",
+        name="Google Gemini 3.6 Flash",
+        provider="Google AI Studio",
+        tier="Fallback",
+        description="Additional Flash-series multimodal fallback model.",
     ),
 )
+
+_ALLOWED_GEMINI_MODEL_IDS = {m.id for m in GEMINI_VISION_MODELS}
 
 
 class Settings(BaseSettings):
@@ -47,13 +67,14 @@ class Settings(BaseSettings):
     app_env: str = Field(default="development")
     log_level: str = Field(default="INFO")
 
-    # AI Provider Settings (NVIDIA NIM only: nvidia/nemotron-3.5-super-vl-120b-a12b)
-    nvidia_api_key: str = Field(default="")
+    # AI Provider Settings (Google AI Studio / Gemini)
+    gemini_api_key: str = Field(default="")
+    gemini_fallback_models: str = Field(default=",".join(DEFAULT_GEMINI_FALLBACK_MODELS))
     openai_api_key: str = Field(default="")
     openai_base_url: str = Field(default="")
-    openai_vision_model: str = Field(default=DEFAULT_NVIDIA_PRIMARY_MODEL)
-    openai_text_model: str = Field(default=DEFAULT_NVIDIA_PRIMARY_MODEL)
-    enable_model_fallback: bool = Field(default=False)
+    openai_vision_model: str = Field(default=DEFAULT_GEMINI_PRIMARY_MODEL)
+    openai_text_model: str = Field(default=DEFAULT_GEMINI_PRIMARY_MODEL)
+    enable_model_fallback: bool = Field(default=True)
     openai_image_model: str = Field(default="gpt-image-1")
     openai_timeout_seconds: float = Field(default=90.0, gt=0)
 
@@ -103,46 +124,57 @@ class Settings(BaseSettings):
 
     @property
     def active_api_key(self) -> str:
-        if self.nvidia_api_key.strip():
-            return self.nvidia_api_key.strip()
+        if self.gemini_api_key.strip():
+            return self.gemini_api_key.strip()
         return self.openai_api_key.strip()
 
     @property
-    def using_nvidia(self) -> bool:
+    def using_gemini(self) -> bool:
         return bool(self.active_api_key)
 
     @property
     def provider_mode(self) -> str:
         if self.is_openai_configured:
-            return "nvidia"
+            return "gemini"
         return "unconfigured"
 
     @property
     def available_vision_models(self) -> tuple[VisionModelSpec, ...]:
-        return NVIDIA_VISION_MODELS
+        return GEMINI_VISION_MODELS
 
     @property
     def resolved_base_url(self) -> str:
         custom = self.openai_base_url.strip()
-        if custom and "integrate.api.nvidia.com" in custom.lower():
+        if custom and "generativelanguage.googleapis.com" in custom.lower():
             return custom
-        return NVIDIA_DEFAULT_BASE_URL
+        return GEMINI_DEFAULT_BASE_URL
 
     @property
     def resolved_vision_model(self) -> str:
-        return DEFAULT_NVIDIA_PRIMARY_MODEL
+        model = self.openai_vision_model.strip()
+        if model in _ALLOWED_GEMINI_MODEL_IDS:
+            return model
+        return DEFAULT_GEMINI_PRIMARY_MODEL
 
     @property
     def resolved_text_model(self) -> str:
-        return DEFAULT_NVIDIA_PRIMARY_MODEL
+        model = self.openai_text_model.strip()
+        if model in _ALLOWED_GEMINI_MODEL_IDS:
+            return model
+        return self.resolved_vision_model
 
-    def resolve_model_override(self, _model_override: str | None = None, *, text: bool = False) -> str:
-        """Always resolve to nvidia/nemotron-3.5-super-vl-120b-a12b."""
+    def resolve_model_override(self, model_override: str | None = None, *, text: bool = False) -> str:
+        """Accept supported Gemini models and redirect stale/legacy IDs to gemini-3-flash-preview."""
+        candidate = (model_override or "").strip()
+        if candidate in _ALLOWED_GEMINI_MODEL_IDS:
+            return candidate
         return self.resolved_text_model if text else self.resolved_vision_model
 
     @property
     def fallback_model_list(self) -> list[str]:
-        return []
+        raw = [m.strip() for m in self.gemini_fallback_models.split(",") if m.strip()]
+        primary = self.resolved_vision_model
+        return [m for m in raw if m in _ALLOWED_GEMINI_MODEL_IDS and m != primary]
 
     @property
     def is_openai_configured(self) -> bool:

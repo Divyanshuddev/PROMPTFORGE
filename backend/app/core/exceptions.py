@@ -26,8 +26,8 @@ class ProviderNotConfiguredError(PromptForgeError):
 
     def __init__(
         self,
-        provider: str = "NVIDIA NIM",
-        env_var: str = "NVIDIA_API_KEY",
+        provider: str = "Google AI Studio (Gemini)",
+        env_var: str = "GEMINI_API_KEY",
     ) -> None:
         super().__init__(
             message=(

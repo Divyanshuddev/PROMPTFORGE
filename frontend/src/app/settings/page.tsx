@@ -87,7 +87,7 @@ export default function SettingsPage() {
             <div className="flex items-center justify-between rounded-xl border border-[#252D3B] bg-[#0D1119] px-4 py-3">
               <span className="text-slate-300 flex items-center gap-2">
                 <KeyRound className="h-4 w-4 text-purple-400" />
-                Vision AI Provider ({health?.provider_mode === "nvidia" ? "NVIDIA NIM" : "Unconfigured"})
+                Vision AI Provider ({health?.provider_mode === "gemini" ? "Google AI Studio (Gemini)" : "Unconfigured"})
               </span>
               {health ? (
                 <Badge variant={health.ai_configured ? "success" : "warning"}>
@@ -134,13 +134,13 @@ export default function SettingsPage() {
 
             {health && !health.ai_configured && (
               <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-100 space-y-2">
-                <p className="font-semibold text-amber-200">How to enable AI analysis (NVIDIA NIM):</p>
+                <p className="font-semibold text-amber-200">How to enable AI analysis (Google AI Studio):</p>
                 <ol className="list-decimal list-inside space-y-1 text-amber-100/90">
                   <li>
-                    Get an API key from NVIDIA Build (<code>build.nvidia.com</code>).
+                    Get a free API key from Google AI Studio (<code>aistudio.google.com/apikey</code>).
                   </li>
                   <li>
-                    Set <code>NVIDIA_API_KEY=nvapi-...</code> in Railway Variables (or in <code>backend/.env</code> locally).
+                    Set <code>GEMINI_API_KEY=AIza...</code> in Railway Variables (or in <code>backend/.env</code> locally).
                   </li>
                   <li>Restart / redeploy the FastAPI backend server.</li>
                 </ol>
