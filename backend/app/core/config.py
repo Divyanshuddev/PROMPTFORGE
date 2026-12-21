@@ -6,9 +6,17 @@ from functools import lru_cache
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+NVIDIA_DEFAULT_BASE_URL = "https://integrate.api.nvidia.com/v1"
+DEFAULT_NVIDIA_PRIMARY_MODEL = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+DEFAULT_NVIDIA_FALLBACK_MODELS: tuple[str, ...] = ()
+
 GEMINI_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
-DEFAULT_GEMINI_PRIMARY_MODEL = "gemini-2.5-flash"
-DEFAULT_GEMINI_FALLBACK_MODELS = ("gemini-3.8-flash",)
+DEFAULT_GEMINI_PRIMARY_MODEL = "gemini-3-flash-preview"
+DEFAULT_GEMINI_FALLBACK_MODELS = (
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-flash-latest",
+)
 
 OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_OPENROUTER_PRIMARY_MODEL = "nvidia/nemotron-3.5-super-vl:free"
@@ -30,20 +38,37 @@ class VisionModelSpec:
     description: str
 
 
+NVIDIA_VISION_MODELS: tuple[VisionModelSpec, ...] = (
+    VisionModelSpec(
+        id="nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+        name="NVIDIA Nemotron 3 Nano Omni 30B",
+        provider="NVIDIA NIM",
+        tier="Recommended",
+        description="Omni-modal 30B-A3B MoE reasoning model for detailed visual analysis and structured JSON prompts.",
+    ),
+)
+
 GEMINI_VISION_MODELS: tuple[VisionModelSpec, ...] = (
     VisionModelSpec(
-        id="gemini-2.5-flash",
-        name="Google Gemini 2.5 Flash",
+        id="gemini-3-flash-preview",
+        name="Google Gemini 3 Flash Preview",
         provider="Google AI Studio (Free Tier)",
         tier="Recommended",
-        description="Fast multimodal vision model with generous free-tier quota and reliable JSON output.",
+        description="Verified working multimodal vision model with fast response times and structured JSON output.",
     ),
     VisionModelSpec(
         id="gemini-3.8-flash",
         name="Google Gemini 3.8 Flash",
         provider="Google AI Studio (Free Tier)",
-        tier="Latest Flash",
-        description="Latest Flash-series multimodal model with strong visual nuance and automatic fallback.",
+        tier="Fallback",
+        description="Flash-series multimodal model (auto-fallback if temporarily unavailable).",
+    ),
+    VisionModelSpec(
+        id="gemini-3.6-flash",
+        name="Google Gemini 3.6 Flash",
+        provider="Google AI Studio (Free Tier)",
+        tier="Fallback",
+        description="Secondary Flash-series fallback model.",
     ),
 )
 
@@ -94,7 +119,9 @@ class Settings(BaseSettings):
     app_env: str = Field(default="development")
     log_level: str = Field(default="INFO")
 
-    # AI Provider Settings (supports Google AI Studio Gemini, OpenRouter, and OpenAI)
+    # AI Provider Settings (supports NVIDIA NIM, Google AI Studio Gemini, OpenRouter, and OpenAI)
+    nvidia_api_key: str = Field(default="")
+    nvidia_fallback_models: str = Field(default=",".join(DEFAULT_NVIDIA_FALLBACK_MODELS))
     gemini_api_key: str = Field(default="")
     gemini_fallback_models: str = Field(
         default=",".join(DEFAULT_GEMINI_FALLBACK_MODELS)
@@ -153,6 +180,8 @@ class Settings(BaseSettings):
 
     @property
     def active_api_key(self) -> str:
+        if self.nvidia_api_key.strip():
+            return self.nvidia_api_key.strip()
         if self.gemini_api_key.strip():
             return self.gemini_api_key.strip()
         if self.openrouter_api_key.strip():
@@ -160,7 +189,19 @@ class Settings(BaseSettings):
         return self.openai_api_key.strip()
 
     @property
+    def using_nvidia(self) -> bool:
+        key = self.active_api_key
+        base = self.openai_base_url.strip().lower()
+        return (
+            bool(self.nvidia_api_key.strip())
+            or key.startswith("nvapi-")
+            or "integrate.api.nvidia.com" in base
+        )
+
+    @property
     def using_gemini(self) -> bool:
+        if self.using_nvidia:
+            return False
         key = self.active_api_key
         base = self.openai_base_url.strip().lower()
         return (
@@ -171,7 +212,7 @@ class Settings(BaseSettings):
 
     @property
     def using_openrouter(self) -> bool:
-        if self.using_gemini:
+        if self.using_nvidia or self.using_gemini:
             return False
         key = self.active_api_key
         base = self.openai_base_url.strip().lower()
@@ -183,6 +224,8 @@ class Settings(BaseSettings):
 
     @property
     def provider_mode(self) -> str:
+        if self.using_nvidia:
+            return "nvidia"
         if self.using_gemini:
             return "gemini"
         if self.using_openrouter:
@@ -193,6 +236,8 @@ class Settings(BaseSettings):
 
     @property
     def available_vision_models(self) -> tuple[VisionModelSpec, ...]:
+        if self.using_nvidia:
+            return NVIDIA_VISION_MODELS
         if self.using_gemini:
             return GEMINI_VISION_MODELS
         return OPENROUTER_VISION_MODELS
@@ -200,7 +245,18 @@ class Settings(BaseSettings):
     @property
     def resolved_base_url(self) -> str | None:
         custom = self.openai_base_url.strip()
-        if self.using_gemini and (not custom or "openrouter.ai" in custom.lower()):
+        custom_lower = custom.lower()
+        if self.using_nvidia and (
+            not custom
+            or "openrouter.ai" in custom_lower
+            or "generativelanguage.googleapis.com" in custom_lower
+        ):
+            return NVIDIA_DEFAULT_BASE_URL
+        if self.using_gemini and (
+            not custom
+            or "openrouter.ai" in custom_lower
+            or "integrate.api.nvidia.com" in custom_lower
+        ):
             return GEMINI_DEFAULT_BASE_URL
         if custom:
             return custom
@@ -213,11 +269,34 @@ class Settings(BaseSettings):
         lower = model.lower()
         return ":free" in lower or lower.startswith("openrouter/") or "/" in lower
 
+    @staticmethod
+    def _is_non_nvidia_model_id(model: str) -> bool:
+        lower = model.strip().lower()
+        return (
+            lower == "gpt-4o"
+            or lower.startswith("gemini-")
+            or ":free" in lower
+            or lower.startswith("openrouter/")
+        )
+
+    @staticmethod
+    def _is_retired_gemini_model_id(model: str) -> bool:
+        return model.strip().lower() in {
+            "gemini-2.5-flash",
+            "gemini-2.5-flash-lite",
+            "gemini-3.8-pro",
+        }
+
     @property
     def resolved_vision_model(self) -> str:
         model = self.openai_vision_model.strip()
+        if self.using_nvidia and (not model or self._is_non_nvidia_model_id(model)):
+            return DEFAULT_NVIDIA_PRIMARY_MODEL
         if self.using_gemini and (
-            not model or model == "gpt-4o" or self._is_openrouter_model_id(model)
+            not model
+            or model == "gpt-4o"
+            or self._is_openrouter_model_id(model)
+            or self._is_retired_gemini_model_id(model)
         ):
             return DEFAULT_GEMINI_PRIMARY_MODEL
         # If user kept legacy gpt-4o default while switching to OpenRouter, route to primary free model
@@ -228,8 +307,13 @@ class Settings(BaseSettings):
     @property
     def resolved_text_model(self) -> str:
         model = self.openai_text_model.strip()
+        if self.using_nvidia and (not model or self._is_non_nvidia_model_id(model)):
+            return self.resolved_vision_model
         if self.using_gemini and (
-            not model or model == "gpt-4o" or self._is_openrouter_model_id(model)
+            not model
+            or model == "gpt-4o"
+            or self._is_openrouter_model_id(model)
+            or self._is_retired_gemini_model_id(model)
         ):
             return self.resolved_vision_model
         if self.using_openrouter and (not model or model == "gpt-4o"):
@@ -237,18 +321,30 @@ class Settings(BaseSettings):
         return model or self.resolved_vision_model
 
     def resolve_model_override(self, model_override: str | None, *, text: bool = False) -> str:
-        """Ignore stale provider-mismatched model overrides (e.g., cached OpenRouter IDs on Gemini)."""
+        """Ignore stale provider-mismatched or retired model overrides (e.g., cached IDs)."""
         candidate = (model_override or "").strip()
         if candidate:
-            if self.using_gemini and self._is_openrouter_model_id(candidate):
+            if self.using_nvidia and self._is_non_nvidia_model_id(candidate):
                 return self.resolved_text_model if text else self.resolved_vision_model
-            if self.using_openrouter and candidate.startswith("gemini-"):
+            if self.using_gemini and (
+                self._is_openrouter_model_id(candidate)
+                or self._is_retired_gemini_model_id(candidate)
+            ):
+                return self.resolved_text_model if text else self.resolved_vision_model
+            if self.using_openrouter and (
+                candidate.startswith("gemini-")
+                or candidate == DEFAULT_NVIDIA_PRIMARY_MODEL
+            ):
                 return self.resolved_text_model if text else self.resolved_vision_model
             return candidate
         return self.resolved_text_model if text else self.resolved_vision_model
 
     @property
     def fallback_model_list(self) -> list[str]:
+        if self.using_nvidia:
+            raw = [m.strip() for m in self.nvidia_fallback_models.split(",") if m.strip()]
+            primary = self.resolved_vision_model
+            return [m for m in raw if m != primary]
         if self.using_gemini:
             raw = [m.strip() for m in self.gemini_fallback_models.split(",") if m.strip()]
             primary = self.resolved_vision_model
@@ -267,9 +363,9 @@ class Settings(BaseSettings):
     @property
     def has_direct_openai_key(self) -> bool:
         key = self.openai_api_key.strip()
-        if not key or key.startswith(("sk-or-", "AIza")):
+        if not key or key.startswith(("sk-or-", "AIza", "nvapi-")):
             return False
-        if self.using_gemini or self.using_openrouter:
+        if self.using_nvidia or self.using_gemini or self.using_openrouter:
             return False
         return True
 

@@ -7,18 +7,32 @@ import type { VisionModelSpec } from "@/lib/types";
 
 export const DEFAULT_VISION_MODELS: VisionModelSpec[] = [
   {
-    id: "gemini-2.5-flash",
-    name: "Google Gemini 2.5 Flash",
+    id: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+    name: "NVIDIA Nemotron 3 Nano Omni 30B",
+    provider: "NVIDIA NIM",
+    tier: "Recommended",
+    description: "Omni-modal 30B-A3B MoE reasoning model for detailed visual analysis and structured JSON prompts.",
+  },
+  {
+    id: "gemini-3-flash-preview",
+    name: "Google Gemini 3 Flash Preview",
     provider: "Google AI Studio (Free Tier)",
     tier: "Recommended",
-    description: "Fast multimodal vision model with dedicated free-tier quota and reliable JSON output.",
+    description: "Verified working multimodal vision model with fast response times and structured JSON output.",
   },
   {
     id: "gemini-3.8-flash",
     name: "Google Gemini 3.8 Flash",
     provider: "Google AI Studio (Free Tier)",
-    tier: "Latest Flash",
-    description: "Latest Flash-series multimodal model with strong visual nuance and automatic fallback.",
+    tier: "Fallback",
+    description: "Flash-series multimodal model (auto-fallback if temporarily unavailable).",
+  },
+  {
+    id: "gemini-3.6-flash",
+    name: "Google Gemini 3.6 Flash",
+    provider: "Google AI Studio (Free Tier)",
+    tier: "Fallback",
+    description: "Secondary Flash-series fallback model.",
   },
   {
     id: "nvidia/nemotron-3.5-super-vl:free",

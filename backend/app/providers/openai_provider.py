@@ -47,7 +47,7 @@ from app.services.prompt_templates import (
 logger = logging.getLogger(__name__)
 
 _THINK_TAG_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
-_SECRET_RE = re.compile(r"\bsk-[A-Za-z0-9_-]{8,}\b")
+_SECRET_RE = re.compile(r"\b(?:sk|nvapi|AIza)[A-Za-z0-9_-]{8,}\b")
 
 
 def _extract_api_error_info(exc: APIError) -> tuple[int | None, str, str]:
@@ -56,6 +56,8 @@ def _extract_api_error_info(exc: APIError) -> tuple[int | None, str, str]:
     err_type = type(exc).__name__
     raw_msg = getattr(exc, "message", None) or str(exc) or ""
     body = getattr(exc, "body", None)
+    if isinstance(body, list) and body and isinstance(body[0], dict):
+        body = body[0]
     if isinstance(body, dict):
         err_obj = body.get("error")
         if isinstance(err_obj, dict) and err_obj.get("message"):
@@ -108,6 +110,8 @@ class OpenAIVisionProvider(VisionProvider):
 
     @property
     def provider_name(self) -> str:
+        if self._settings.using_nvidia:
+            return "nvidia"
         if self._settings.using_gemini:
             return "gemini"
         return "openrouter" if self._settings.using_openrouter else "openai"
@@ -115,8 +119,10 @@ class OpenAIVisionProvider(VisionProvider):
     @property
     def _supports_model_fallback(self) -> bool:
         return (
-            self._settings.using_openrouter or self._settings.using_gemini
-        ) and self._settings.enable_model_fallback
+            self._settings.using_nvidia
+            or self._settings.using_openrouter
+            or self._settings.using_gemini
+        ) and self._settings.enable_model_fallback and bool(self._settings.fallback_model_list)
 
     def is_configured(self) -> bool:
         return self._client is not None or self._settings.is_openai_configured
@@ -125,13 +131,18 @@ class OpenAIVisionProvider(VisionProvider):
         if self._client is not None:
             return self._client
         if not self._settings.is_openai_configured:
-            if self._settings.using_gemini:
+            if self._settings.using_nvidia:
+                env_hint = "NVIDIA_API_KEY"
+            elif self._settings.using_gemini:
                 env_hint = "GEMINI_API_KEY"
             elif self._settings.using_openrouter:
                 env_hint = "OPENROUTER_API_KEY"
             else:
-                env_hint = "GEMINI_API_KEY / OPENROUTER_API_KEY / OPENAI_API_KEY"
-            raise ProviderNotConfiguredError(provider="Google AI Studio / OpenRouter / OpenAI", env_var=env_hint)
+                env_hint = "NVIDIA_API_KEY / GEMINI_API_KEY / OPENROUTER_API_KEY / OPENAI_API_KEY"
+            raise ProviderNotConfiguredError(
+                provider="NVIDIA NIM / Google AI Studio / OpenRouter / OpenAI",
+                env_var=env_hint,
+            )
 
         extra_headers: dict[str, str] = {}
         if self._settings.using_openrouter:
@@ -178,11 +189,12 @@ class OpenAIVisionProvider(VisionProvider):
             "temperature": 0.3,
             "max_tokens": max_tokens,
         }
-        extra_kwargs: dict[str, Any] = (
-            {"extra_body": {"reasoning": {"effort": "low"}}}
-            if self._settings.using_openrouter
-            else {}
-        )
+        if self._settings.using_nvidia:
+            extra_kwargs: dict[str, Any] = {"extra_body": {"reasoning_budget": 1024}}
+        elif self._settings.using_openrouter:
+            extra_kwargs = {"extra_body": {"reasoning": {"effort": "low"}}}
+        else:
+            extra_kwargs = {}
 
         try:
             response = await client.chat.completions.create(
@@ -200,7 +212,7 @@ class OpenAIVisionProvider(VisionProvider):
         msg = response.choices[0].message if response.choices else None
         content = msg.content if msg else None
         if (not content or not content.strip()) and msg and msg.model_extra:
-            reasoning_text = msg.model_extra.get("reasoning")
+            reasoning_text = msg.model_extra.get("reasoning") or msg.model_extra.get("reasoning_content")
             if isinstance(reasoning_text, str) and "{" in reasoning_text:
                 content = reasoning_text
         return _parse_json_object(content)
@@ -230,7 +242,7 @@ class OpenAIVisionProvider(VisionProvider):
             except AuthenticationError as exc:
                 logger.warning("AI provider authentication failed.")
                 raise ProviderExecutionError(
-                    "AI provider authentication failed. Verify GEMINI_API_KEY / OPENROUTER_API_KEY / OPENAI_API_KEY in Railway Variables (or backend/.env).",
+                    "AI provider authentication failed. Verify NVIDIA_API_KEY / GEMINI_API_KEY / OPENROUTER_API_KEY / OPENAI_API_KEY in Railway Variables (or backend/.env).",
                     code="PROVIDER_AUTH_ERROR",
                     status_code=401,
                 ) from exc
@@ -317,9 +329,13 @@ class OpenAIVisionProvider(VisionProvider):
         raise last_error
 
     def _image_content_part(self, image_data_url: str) -> dict[str, Any]:
-        """Build an OpenAI-compatible image content block (omit detail for OpenRouter/Gemini)."""
+        """Build an OpenAI-compatible image content block (omit detail for NVIDIA/OpenRouter/Gemini)."""
         image_url: dict[str, Any] = {"url": image_data_url}
-        if not (self._settings.using_openrouter or self._settings.using_gemini):
+        if not (
+            self._settings.using_nvidia
+            or self._settings.using_openrouter
+            or self._settings.using_gemini
+        ):
             image_url["detail"] = "high"
         return {"type": "image_url", "image_url": image_url}
 

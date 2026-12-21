@@ -320,15 +320,21 @@ def test_gemini_auto_detection_and_override_routing() -> None:
     assert s.using_openrouter is False
     assert s.provider_mode == "gemini"
     assert s.resolved_base_url == "https://generativelanguage.googleapis.com/v1beta/openai/"
-    assert s.resolved_vision_model == "gemini-2.5-flash"
-    assert s.resolved_text_model == "gemini-2.5-flash"
-    assert s.fallback_model_list == ["gemini-3.8-flash"]
+    assert s.resolved_vision_model == "gemini-3-flash-preview"
+    assert s.resolved_text_model == "gemini-3-flash-preview"
+    assert s.fallback_model_list == [
+        "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-flash-latest",
+    ]
     assert s.has_direct_openai_key is False
     assert [m.id for m in s.available_vision_models] == [
-        "gemini-2.5-flash",
+        "gemini-3-flash-preview",
         "gemini-3.8-flash",
+        "gemini-3.6-flash",
     ]
-    assert s.resolve_model_override("nvidia/nemotron-3.5-super-vl:free") == "gemini-2.5-flash"
+    assert s.resolve_model_override("nvidia/nemotron-3.5-super-vl:free") == "gemini-3-flash-preview"
+    assert s.resolve_model_override("gemini-2.5-flash") == "gemini-3-flash-preview"
     assert s.resolve_model_override("gemini-3.8-flash") == "gemini-3.8-flash"
 
     # AIza key placed in OPENAI_API_KEY also auto-detects Google AI Studio
@@ -341,7 +347,61 @@ def test_gemini_auto_detection_and_override_routing() -> None:
     )
     assert s2.using_gemini is True
     assert s2.provider_mode == "gemini"
-    assert s2.resolved_vision_model == "gemini-2.5-flash"
+    assert s2.resolved_vision_model == "gemini-3-flash-preview"
+    assert s2.has_direct_openai_key is False
+
+
+def test_nvidia_nim_auto_detection_and_override_routing() -> None:
+    from app.core.config import Settings
+
+    # Dedicated NVIDIA_API_KEY takes priority over stale Gemini/OpenRouter settings
+    s = Settings(
+        _env_file=None,
+        nvidia_api_key="nvapi-test-key-123456",
+        gemini_api_key="AIzaSyStaleKey",
+        openrouter_api_key="sk-or-v1-stale",
+        openai_base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+        openai_vision_model="gemini-3-flash-preview",
+        openai_text_model="nvidia/nemotron-3.5-super-vl:free",
+    )
+    assert s.using_nvidia is True
+    assert s.using_gemini is False
+    assert s.using_openrouter is False
+    assert s.provider_mode == "nvidia"
+    assert s.resolved_base_url == "https://integrate.api.nvidia.com/v1"
+    assert s.resolved_vision_model == "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+    assert s.resolved_text_model == "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+    assert s.fallback_model_list == []
+    assert s.has_direct_openai_key is False
+    assert [m.id for m in s.available_vision_models] == [
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+    ]
+    assert (
+        s.resolve_model_override("gemini-3-flash-preview")
+        == "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+    )
+    assert (
+        s.resolve_model_override("nvidia/nemotron-3.5-super-vl:free")
+        == "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+    )
+    assert (
+        s.resolve_model_override("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning")
+        == "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+    )
+
+    # nvapi- key placed in OPENAI_API_KEY also auto-detects NVIDIA NIM
+    s2 = Settings(
+        _env_file=None,
+        nvidia_api_key="",
+        gemini_api_key="",
+        openrouter_api_key="",
+        openai_api_key="nvapi-in-openai-var",
+        openai_vision_model="gpt-4o",
+    )
+    assert s2.using_nvidia is True
+    assert s2.provider_mode == "nvidia"
+    assert s2.resolved_base_url == "https://integrate.api.nvidia.com/v1"
+    assert s2.resolved_vision_model == "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
     assert s2.has_direct_openai_key is False
 
 
