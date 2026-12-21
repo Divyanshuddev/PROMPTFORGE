@@ -47,6 +47,25 @@ from app.services.prompt_templates import (
 logger = logging.getLogger(__name__)
 
 _THINK_TAG_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_SECRET_RE = re.compile(r"\bsk-[A-Za-z0-9_-]{8,}\b")
+
+
+def _extract_api_error_info(exc: APIError) -> tuple[int | None, str, str]:
+    """Extract sanitized HTTP status, exception type, and message from an OpenAI SDK error."""
+    status_code = getattr(exc, "status_code", None)
+    err_type = type(exc).__name__
+    raw_msg = getattr(exc, "message", None) or str(exc) or ""
+    body = getattr(exc, "body", None)
+    if isinstance(body, dict):
+        err_obj = body.get("error")
+        if isinstance(err_obj, dict) and err_obj.get("message"):
+            raw_msg = str(err_obj["message"])
+        elif body.get("message"):
+            raw_msg = str(body["message"])
+    cleaned = _SECRET_RE.sub("[redacted]", " ".join(raw_msg.split()))
+    if len(cleaned) > 300:
+        cleaned = cleaned[:297] + "..."
+    return status_code, err_type, cleaned
 
 
 def _parse_json_object(raw_text: str | None) -> dict[str, Any]:
@@ -185,6 +204,7 @@ class OpenAIVisionProvider(VisionProvider):
         client = self._get_client()
         candidates = self._candidate_models(model)
         last_error: ProviderExecutionError | None = None
+        attempts: list[dict[str, Any]] = []
 
         for idx, candidate_model in enumerate(candidates):
             has_next = idx < len(candidates) - 1
@@ -199,54 +219,98 @@ class OpenAIVisionProvider(VisionProvider):
             except AuthenticationError as exc:
                 logger.warning("AI provider authentication failed.")
                 raise ProviderExecutionError(
-                    "AI provider authentication failed. Verify OPENROUTER_API_KEY / OPENAI_API_KEY in backend/.env.",
+                    "AI provider authentication failed. Verify OPENROUTER_API_KEY / OPENAI_API_KEY in Railway Variables (or backend/.env).",
                     code="PROVIDER_AUTH_ERROR",
                     status_code=401,
                 ) from exc
             except RateLimitError as exc:
                 logger.warning("Rate limit on model %s", candidate_model)
+                attempts.append({"model": candidate_model, "status": 429, "error": "rate_limit"})
                 last_error = ProviderExecutionError(
                     f"Rate limit or quota reached for model '{candidate_model}'. Please wait or select another model.",
                     code="PROVIDER_RATE_LIMIT",
                     status_code=429,
+                    details={"attempts": attempts},
                 )
                 if has_next:
                     continue
                 raise last_error from exc
             except APITimeoutError as exc:
                 logger.warning("Request timed out on model %s", candidate_model)
+                attempts.append({"model": candidate_model, "status": 504, "error": "timeout"})
                 last_error = ProviderExecutionError(
                     f"AI request timed out on '{candidate_model}'. Please try again.",
                     code="PROVIDER_TIMEOUT",
                     status_code=504,
+                    details={"attempts": attempts},
                 )
                 if has_next:
                     continue
                 raise last_error from exc
             except APIConnectionError as exc:
-                logger.warning("Unable to reach AI provider endpoint.")
+                logger.warning("Unable to reach AI provider endpoint: %s", type(exc).__name__)
                 raise ProviderExecutionError(
                     "Could not connect to AI provider API. Check network connectivity.",
                     code="PROVIDER_CONNECTION_ERROR",
                     status_code=502,
                 ) from exc
             except (APIError, ProviderExecutionError) as exc:
-                logger.warning("Provider error on model %s: %s", candidate_model, type(exc).__name__)
-                last_error = (
-                    exc
-                    if isinstance(exc, ProviderExecutionError)
-                    else ProviderExecutionError(
-                        f"AI provider returned an error for '{candidate_model}'.",
+                if isinstance(exc, ProviderExecutionError):
+                    logger.warning(
+                        "Provider execution error on model %s: %s",
+                        candidate_model,
+                        exc.message,
+                    )
+                    attempts.append({"model": candidate_model, "status": exc.status_code, "error": exc.message})
+                    last_error = exc
+                else:
+                    upstream_status, err_type, upstream_msg = _extract_api_error_info(exc)
+                    logger.warning(
+                        "Provider API error on model %s (%s, status=%s): %s",
+                        candidate_model,
+                        err_type,
+                        upstream_status,
+                        upstream_msg,
+                    )
+                    attempts.append(
+                        {
+                            "model": candidate_model,
+                            "status": upstream_status,
+                            "error": upstream_msg or err_type,
+                        }
+                    )
+                    detail_suffix = f": {upstream_msg}" if upstream_msg else ""
+                    status_hint = f" [HTTP {upstream_status}]" if upstream_status else ""
+                    privacy_hint = ""
+                    if upstream_status == 404 and "data policy" in upstream_msg.lower():
+                        privacy_hint = (
+                            " Enable free model endpoints in OpenRouter at "
+                            "https://openrouter.ai/settings/privacy."
+                        )
+                    last_error = ProviderExecutionError(
+                        f"AI provider returned an error for '{candidate_model}'{status_hint}{detail_suffix}{privacy_hint}",
                         code="PROVIDER_API_ERROR",
                         status_code=502,
+                        details={
+                            "model": candidate_model,
+                            "upstream_status": upstream_status,
+                            "error_type": err_type,
+                            "attempts": attempts,
+                        },
                     )
-                )
                 if has_next:
                     continue
                 raise last_error from exc
 
         assert last_error is not None
         raise last_error
+
+    def _image_content_part(self, image_data_url: str) -> dict[str, Any]:
+        """Build an OpenAI-compatible image content block (omit detail on OpenRouter for compatibility)."""
+        image_url: dict[str, Any] = {"url": image_data_url}
+        if not self._settings.using_openrouter:
+            image_url["detail"] = "high"
+        return {"type": "image_url", "image_url": image_url}
 
     async def analyze_image(
         self,
@@ -269,7 +333,7 @@ class OpenAIVisionProvider(VisionProvider):
                                 "plus a faithful image-generation prompt. Respond with valid JSON only."
                             ),
                         },
-                        {"type": "image_url", "image_url": {"url": image_data_url, "detail": "high"}},
+                        self._image_content_part(image_data_url),
                     ],
                 },
             ],
@@ -320,14 +384,8 @@ class OpenAIVisionProvider(VisionProvider):
                     "role": "user",
                     "content": [
                         {"type": "text", "text": user_spec},
-                        {
-                            "type": "image_url",
-                            "image_url": {"url": reference_image_data_url, "detail": "high"},
-                        },
-                        {
-                            "type": "image_url",
-                            "image_url": {"url": subject_image_data_url, "detail": "high"},
-                        },
+                        self._image_content_part(reference_image_data_url),
+                        self._image_content_part(subject_image_data_url),
                     ],
                 },
             ],
