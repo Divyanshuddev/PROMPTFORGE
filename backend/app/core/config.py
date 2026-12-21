@@ -91,8 +91,12 @@ class Settings(BaseSettings):
 
     # Security & Uploads
     max_upload_size_mb: int = Field(default=10, ge=1, le=50)
-    frontend_url: str = Field(default="http://localhost:3000")
-    frontend_origin_regex: str = Field(default="")
+    frontend_url: str = Field(
+        default="http://localhost:3000,https://frontend-git-main-divyanshu-sharmas-projects-df5f9ae9.vercel.app"
+    )
+    frontend_origin_regex: str = Field(
+        default=r"^https://frontend-.*-divyanshu-sharmas-projects-df5f9ae9\.vercel\.app$"
+    )
     rate_limit_requests_per_minute: int = Field(default=30, ge=1, le=1000)
 
     @property
@@ -111,7 +115,15 @@ class Settings(BaseSettings):
 
     @property
     def allowed_origins(self) -> list[str]:
-        origins = [o.strip() for o in self.frontend_url.split(",") if o.strip()]
+        origins: list[str] = []
+        for raw in self.frontend_url.split(","):
+            origin = raw.strip().rstrip("/")
+            if not origin:
+                continue
+            if origin != "*" and not origin.startswith(("http://", "https://")):
+                scheme = "http://" if origin.startswith(("localhost", "127.0.0.1")) else "https://"
+                origin = f"{scheme}{origin}"
+            origins.append(origin)
         return origins or ["http://localhost:3000"]
 
     @property

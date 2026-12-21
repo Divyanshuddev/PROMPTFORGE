@@ -260,3 +260,47 @@ def test_postgres_database_url_normalization() -> None:
     s3 = Settings(_env_file=None, database_url="sqlite:///./promptforge.db")
     assert s3.resolved_database_url == "sqlite:///./promptforge.db"
 
+
+def test_cors_allows_vercel_frontend_and_normalizes_origins(client: TestClient) -> None:
+    from app.core.config import Settings
+
+    allowed_origin = "https://frontend-git-main-divyanshu-sharmas-projects-df5f9ae9.vercel.app"
+
+    # Trailing slashes and missing schemes are normalized safely
+    s = Settings(
+        _env_file=None,
+        frontend_url=f"{allowed_origin}/, localhost:3000/, http://127.0.0.1:3000/",
+    )
+    assert s.allowed_origins == [
+        allowed_origin,
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    ]
+
+    # Actual GET and OPTIONS preflight requests include Access-Control-Allow-Origin
+    get_resp = client.get("/api/health", headers={"Origin": allowed_origin})
+    assert get_resp.status_code == 200
+    assert get_resp.headers.get("access-control-allow-origin") == allowed_origin
+
+    preflight_resp = client.options(
+        "/api/history",
+        headers={
+            "Origin": allowed_origin,
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert preflight_resp.status_code == 200
+    assert preflight_resp.headers.get("access-control-allow-origin") == allowed_origin
+
+    # Unrelated origins remain disallowed
+    blocked_resp = client.options(
+        "/api/history",
+        headers={
+            "Origin": "https://evil.example.com",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert blocked_resp.status_code == 400
+    assert "access-control-allow-origin" not in blocked_resp.headers
+
+
