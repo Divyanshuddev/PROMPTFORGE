@@ -270,7 +270,11 @@ def test_postgres_database_url_normalization() -> None:
 def test_cors_allows_vercel_frontend_and_normalizes_origins(client: TestClient) -> None:
     from app.core.config import Settings
 
-    allowed_origin = "https://frontend-git-main-divyanshu-sharmas-projects-df5f9ae9.vercel.app"
+    allowed_origins = [
+        "https://frontend-omega-azure-nagczyobfd.vercel.app",
+        "https://frontend-git-main-divyanshu-sharmas-projects-df5f9ae9.vercel.app",
+    ]
+    allowed_origin = allowed_origins[0]
 
     # Trailing slashes and missing schemes are normalized safely
     s = Settings(
@@ -284,19 +288,20 @@ def test_cors_allows_vercel_frontend_and_normalizes_origins(client: TestClient) 
     ]
 
     # Actual GET and OPTIONS preflight requests include Access-Control-Allow-Origin
-    get_resp = client.get("/api/health", headers={"Origin": allowed_origin})
-    assert get_resp.status_code == 200
-    assert get_resp.headers.get("access-control-allow-origin") == allowed_origin
+    for origin in allowed_origins:
+        get_resp = client.get("/api/health", headers={"Origin": origin})
+        assert get_resp.status_code == 200
+        assert get_resp.headers.get("access-control-allow-origin") == origin
 
-    preflight_resp = client.options(
-        "/api/history",
-        headers={
-            "Origin": allowed_origin,
-            "Access-Control-Request-Method": "GET",
-        },
-    )
-    assert preflight_resp.status_code == 200
-    assert preflight_resp.headers.get("access-control-allow-origin") == allowed_origin
+        preflight_resp = client.options(
+            "/api/history",
+            headers={
+                "Origin": origin,
+                "Access-Control-Request-Method": "GET",
+            },
+        )
+        assert preflight_resp.status_code == 200
+        assert preflight_resp.headers.get("access-control-allow-origin") == origin
 
     # Unrelated origins remain disallowed
     blocked_resp = client.options(

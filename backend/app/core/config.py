@@ -63,7 +63,11 @@ class Settings(BaseSettings):
     # Security & Uploads
     max_upload_size_mb: int = Field(default=10, ge=1, le=50)
     frontend_url: str = Field(
-        default="http://localhost:3000,https://frontend-git-main-divyanshu-sharmas-projects-df5f9ae9.vercel.app"
+        default=(
+            "http://localhost:3000,"
+            "https://frontend-omega-azure-nagczyobfd.vercel.app,"
+            "https://frontend-git-main-divyanshu-sharmas-projects-df5f9ae9.vercel.app"
+        )
     )
     frontend_origin_regex: str = Field(
         default=r"^https://frontend-.*-divyanshu-sharmas-projects-df5f9ae9\.vercel\.app$"
